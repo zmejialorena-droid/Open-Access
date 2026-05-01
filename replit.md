@@ -1,27 +1,57 @@
-# Workspace
+# SUPERTV Admin Portal
 
 ## Overview
 
-pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
+Full-stack IPTV platform management system. Includes a user-facing streaming portal and a complete admin panel.
 
 ## Stack
 
+- **Runtime**: Node.js 24 (CommonJS)
+- **Framework**: Express 4
+- **Database**: SQLite via better-sqlite3 (file: `artifacts/api-server/data/supertv.db`)
+- **Auth**: Cookie-based sessions (httpOnly cookies)
 - **Monorepo tool**: pnpm workspaces
-- **Node.js version**: 24
-- **Package manager**: pnpm
-- **TypeScript version**: 5.9
-- **API framework**: Express 5
-- **Database**: PostgreSQL + Drizzle ORM
-- **Validation**: Zod (`zod/v4`), `drizzle-zod`
-- **API codegen**: Orval (from OpenAPI spec)
-- **Build**: esbuild (CJS bundle)
+
+## Key Credentials (default)
+
+- Super admin username: `ADMIN@ADMIN`
+- Super admin password: `850221`
+
+## Routes
+
+| Path | Description |
+|------|-------------|
+| `/` | User login (enter access code) |
+| `/app` | User streaming interface (channels + movies) |
+| `/admin` | Admin panel login + dashboard |
+
+## Admin Panel Features
+
+- **Codes** — create/manage access codes with expiration (minutes/hours/days/months/years)
+- **Channels** — manage IPTV channels (M3U8 URLs), organized by folders
+- **Folders** — create channel categories/folders
+- **Movies** — manage VOD content
+- **Sub-Admins** — create limited-access admin accounts with credit system
+- **Packages** — subscription package definitions
+- **Checker** — bulk verify channel/stream URLs
 
 ## Key Commands
 
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- `pnpm --filter @workspace/api-server run dev` — run API server locally
+- `pnpm --filter @workspace/api-server run dev` — start the server
+- Database is auto-initialized on first run at `artifacts/api-server/data/supertv.db`
 
-See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details.
+## File Structure
+
+```
+artifacts/api-server/
+├── server.js          # Main Express server + all API routes
+├── db.js              # SQLite schema + initialization + seed
+├── data/supertv.db    # SQLite database (auto-created)
+└── public/
+    ├── index.html     # User login page
+    ├── app.html       # User streaming interface
+    ├── admin.html     # Admin panel
+    ├── assets/logo.png
+    ├── css/styles.css
+    └── js/admin.js    # Admin panel frontend logic
+```

@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SUPERTV · Panel Administrativo</title>
+<link rel="icon" href="/assets/logo.png" />
+<link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="admin-login" class="login-wrap" style="display:none">
+  <div class="login-card">
+    <img class="login-logo" src="/assets/logo.png" alt="SUPERTV" />
+    <form id="admin-login-form" autocomplete="off">
+      <label>Usuario</label>
+      <input id="adm-user" type="text" required placeholder="ADMIN@ADMIN" autocapitalize="off" />
+      <div style="height:10px"></div>
+      <label>Clave</label>
+      <input id="adm-pass" type="password" required placeholder="••••••" />
+      <button class="btn login-btn" type="submit">INGRESAR</button>
+      <div id="adm-msg"></div>
+    </form>
+  </div>
+</div>
+
+<!-- DASHBOARD -->
+<div id="admin-dash" class="admin-wrap" style="display:none">
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <img src="/assets/logo.png" alt="" />
+      <h2>SUPERTV</h2>
+    </div>
+    <nav>
+      <button class="nav-tab active" data-tab="dashboard">📊 <span>Dashboard</span></button>
+      <button class="nav-tab perm-codes" data-tab="codes">🔑 <span>Códigos</span></button>
+      <button class="nav-tab perm-channels" data-tab="channels">📺 <span>Canales</span></button>
+      <button class="nav-tab perm-folders" data-tab="folders">📁 <span>Carpetas</span></button>
+      <button class="nav-tab perm-movies" data-tab="movies">🎬 <span>Películas</span></button>
+      <button class="nav-tab perm-subadmins" data-tab="subadmins">👥 <span>Sub-Admins</span></button>
+      <button class="nav-tab super-only perm-packages" data-tab="packages">📦 <span>Paquetes</span></button>
+      <button class="nav-tab perm-checker" data-tab="checker">🛡️ <span>Verificador</span></button>
+    </nav>
+    <div class="sidebar-foot">
+      <strong id="who-user">--</strong>
+      <span id="who-role"></span>
+      <div style="margin-top:10px"><button class="btn btn-ghost btn-pequeno" id="adm-logout">Salir</button></div>
+    </div>
+  </aside>
+
+  <main class="admin-main">
+    <!-- DASHBOARD -->
+    <section class="tab-content activo" id="tab-dashboard">
+      <div class="admin-header"><h1>Resumen</h1></div>
+      <div class="stats-grid" id="stats">
+        <div class="stat-card"><div class="label">Códigos totales</div><div class="value" id="stat-total">0</div></div>
+        <div class="stat-card activo"><div class="label">Activos</div><div class="value" id="stat-active">0</div></div>
+        <div class="stat-card expirado"><div class="label">Expirados</div><div class="value" id="stat-expired">0</div></div>
+        <div class="stat-card"><div class="label">Canales</div><div class="value" id="stat-channels">0</div></div>
+        <div class="stat-card"><div class="label">Carpetas</div><div class="value" id="stat-folders">0</div></div>
+        <div class="stat-card"><div class="label">Películas</div><div class="value" id="stat-movies">0</div></div>
+        <div class="stat-card super-only"><div class="label">Mis créditos</div><div class="value" id="stat-credits">∞</div></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:12px">Bienvenido al panel SUPERTV</h3>
+        <p style="color:var(--texto-2); line-height:1.6">
+          Desde este panel puedes:<br>
+          • Crear códigos de acceso por minutos, horas, días, meses o años.<br>
+          • Cargar canales M3U8 (texto, archivos .m3u o carpetas completas).<br>
+          • Verificar qué enlaces funcionan y cuáles están dañados.<br>
+          • Crear sub-administradores con permisos limitados (solo super admin).<br>
+          • Gestionar y modificar la duración de los códigos en cualquier momento.
+        </p>
+      </div>
+    </section>
+
+    <!-- CODES -->
+    <section class="tab-content" id="tab-codes">
+      <div class="admin-header">
+        <h1>Códigos</h1>
+        <div class="actions">
+          <button class="btn" id="btn-new-code">+ Crear códigos</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="filter-codes" placeholder="Buscar código..." />
+        <select id="filter-status">
+          <option value="">Todos los estados</option>
+          <option value="active">Activos</option>
+          <option value="expired">Expirados</option>
+          <option value="disabled">Deshabilitados</option>
+        </select>
+      </div>
+      <div class="tabla-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Cliente</th>
+              <th>Expira</th>
+              <th>Restante</th>
+              <th>Estado</th>
+              <th>Creador</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="codes-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CHANNELS -->
+    <section class="tab-content" id="tab-channels">
+      <div class="admin-header">
+        <h1>Canales</h1>
+        <div class="actions">
+          <button class="btn btn-ghost" id="btn-import-channels">📥 Importar M3U / Texto</button>
+          <button class="btn" id="btn-new-channel">+ Canal manual</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="filter-channels" placeholder="Buscar canal..." />
+        <select id="filter-folder"><option value="">Todas las carpetas</option></select>
+        <select id="filter-channel-status">
+          <option value="">Cualquier estado</option>
+          <option value="ok">Funcionan</option>
+          <option value="bad">No funcionan</option>
+          <option value="unknown">Sin verificar</option>
+        </select>
+        <span class="spacer"></span>
+        <button class="btn btn-peligro btn-pequeno" id="btn-bulk-delete">Borrar seleccionados</button>
+      </div>
+      <div class="tabla-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th><input type="checkbox" id="select-all" /></th>
+              <th>Nombre</th>
+              <th>Carpeta</th>
+              <th>Estado</th>
+              <th>Última verif.</th>
+              <th>URL</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="channels-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- FOLDERS -->
+    <section class="tab-content" id="tab-folders">
+      <div class="admin-header">
+        <h1>Carpetas</h1>
+        <div class="actions">
+          <button class="btn" id="btn-new-folder">+ Nueva carpeta</button>
+        </div>
+      </div>
+      <div class="tabla-wrap">
+        <table>
+          <thead><tr><th>Nombre</th><th>Canales</th><th>Acciones</th></tr></thead>
+          <tbody id="folders-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- MOVIES -->
+    <section class="tab-content" id="tab-movies">
+      <div class="admin-header">
+        <h1>Películas</h1>
+        <div class="actions">
+          <button class="btn btn-ghost" id="btn-import-movies">📥 Importar lista</button>
+          <button class="btn" id="btn-new-movie">+ Película</button>
+          <button class="btn btn-ghost" id="btn-check-movies">🛡️ Verificar enlaces</button>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:18px;display:none" id="movie-check-card">
+        <div class="progress-bar"><div id="movie-check-progress" style="width:0%"></div></div>
+        <div id="movie-check-status" style="font-size:13px;color:var(--texto-2)">Listo.</div>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="filter-movies" placeholder="Buscar película..." />
+        <select id="filter-movie-cat"><option value="">Todas las categorías</option></select>
+        <select id="filter-movie-status">
+          <option value="">Cualquier estado</option>
+          <option value="ok">Funcionan</option>
+          <option value="bad">No funcionan</option>
+          <option value="unknown">Sin verificar</option>
+        </select>
+        <span class="spacer"></span>
+        <button class="btn btn-peligro btn-pequeno" id="btn-bulk-delete-movies">Borrar seleccionadas</button>
+      </div>
+      <div class="tabla-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th><input type="checkbox" id="select-all-movies" /></th>
+              <th>Póster</th>
+              <th>Título</th>
+              <th>Categoría</th>
+              <th>Año</th>
+              <th>Estado</th>
+              <th>URL</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="movies-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SUBADMINS -->
+    <section class="tab-content super-only" id="tab-subadmins">
+      <div class="admin-header">
+        <h1>Sub-administradores</h1>
+        <div class="actions">
+          <button class="btn" id="btn-new-sub">+ Nuevo sub-admin</button>
+        </div>
+      </div>
+      <div class="tabla-wrap">
+        <table>
+          <thead>
+            <tr><th>Usuario</th><th>Créditos</th><th>Permitido crear</th><th>Default</th><th>Creado</th><th>Acciones</th></tr>
+          </thead>
+          <tbody id="subs-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- PACKAGES (super only) -->
+    <section class="tab-content super-only" id="tab-packages">
+      <div class="admin-header">
+        <h1>Paquetes</h1>
+        <div class="actions">
+          <button class="btn" id="btn-new-package">+ Nuevo paquete</button>
+        </div>
+      </div>
+      <p style="color:var(--texto-2);margin-bottom:18px;font-size:13px">Define paquetes con duración y precio en créditos. Los sub-admins pueden elegir un paquete al crear códigos; el precio se descuenta de sus créditos.</p>
+      <div class="tabla-wrap">
+        <table>
+          <thead>
+            <tr><th>Nombre</th><th>Duración</th><th>Precio (créditos)</th><th>Activo</th><th>Acciones</th></tr>
+          </thead>
+          <tbody id="packages-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CHECKER -->
+    <section class="tab-content" id="tab-checker">
+      <div class="admin-header">
+        <h1>Verificador de enlaces M3U8</h1>
+        <div class="actions">
+          <button class="btn btn-ghost" id="btn-check-all">▶ Verificar todos</button>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:18px">
+        <p style="color:var(--texto-2);margin-bottom:10px">Detecta automáticamente qué enlaces M3U8 están funcionando. Los canales dañados se ocultan a los usuarios pero <strong>no se eliminan</strong> — aparecen en la lista de abajo para que puedas revisarlos y decidir.</p>
+        <div class="progress-bar"><div id="check-progress" style="width:0%"></div></div>
+        <div id="check-status" style="font-size:13px;color:var(--texto-2)">Listo.</div>
+      </div>
+      <div class="row" style="margin-bottom:22px">
+        <div class="card">
+          <h3 style="color:var(--exito);margin-bottom:8px">✅ Funcionan</h3>
+          <div id="ok-count" style="font-size:32px;font-weight:700;color:var(--exito)">0</div>
+        </div>
+        <div class="card">
+          <h3 style="color:var(--error);margin-bottom:8px">❌ No funcionan</h3>
+          <div id="bad-count" style="font-size:32px;font-weight:700;color:var(--error)">0</div>
+        </div>
+        <div class="card">
+          <h3 style="margin-bottom:8px">❓ Sin verificar</h3>
+          <div id="unknown-count" style="font-size:32px;font-weight:700;color:var(--texto-2)">0</div>
+        </div>
+      </div>
+      <div id="bad-channels-section" style="display:none">
+        <div class="admin-header" style="margin-bottom:10px">
+          <h2 style="font-size:17px;color:var(--error)">❌ Canales con problemas — revisa y borra si es necesario</h2>
+        </div>
+        <div class="tabla-wrap">
+          <table>
+            <thead><tr><th>Canal</th><th>Carpeta</th><th>Motivo</th><th>URL</th><th>Acciones</th></tr></thead>
+            <tbody id="bad-channels-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+
+<script src="/js/admin.js"></script>
+</body>
+</html>

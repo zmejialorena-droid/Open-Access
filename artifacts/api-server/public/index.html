@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<meta name="theme-color" content="#0a1228" />
+<title>SUPERTV — Tu streaming de confianza</title>
+<link rel="icon" href="/assets/logo.png" />
+<link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <img class="login-logo" src="/assets/logo.png" alt="SUPERTV" />
+    <h1 class="login-title">Bienvenido</h1>
+    <p class="login-sub">Ingresa tu código de acceso para empezar a ver</p>
+
+    <form id="login-form" autocomplete="off">
+      <label for="code-input">Código</label>
+      <input id="code-input" name="code" type="text" maxlength="24"
+             required placeholder=""
+             autocapitalize="characters" autocomplete="one-time-code" inputmode="text" />
+      <button class="btn login-btn" type="submit">ENTRAR</button>
+      <div id="msg"></div>
+    </form>
+
+    <div class="login-foot"></div>
+  </div>
+</div>
+
+<script>
+const form = document.getElementById('login-form');
+const input = document.getElementById('code-input');
+const msg = document.getElementById('msg');
+const btn = form.querySelector('button');
+
+input.addEventListener('input', () => {
+  input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+});
+
+function setMsg(html, type) {
+  msg.innerHTML = html ? `<div class="${type === 'error' ? 'error-msg' : 'info-msg'}">${html}</div>` : '';
+}
+function setBtn(text, disabled) { btn.textContent = text; btn.disabled = !!disabled; }
+
+async function attemptLogin(code, force, attempt = 0) {
+  const r = await fetch('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, force: !!force })
+  });
+  let data = {};
+  try { data = await r.json(); } catch {}
+
+  if (r.ok) {
+    setMsg('¡Bienvenido! Cargando…', 'info');
+    window.location.href = '/app';
+    return;
+  }
+
+  if (r.status === 404 || data.error === 'not_found') {
+    setMsg('Este código no existe. Verifica que lo escribiste bien o pide uno nuevo a tu proveedor.', 'error');
+    setBtn('ENTRAR', false);
+    return;
+  }
+
+  if (r.status === 409 || data.error === 'in_use') {
+    if (attempt === 0) {
+      let secs = 5;
+      setMsg(`Este código se está usando en otro dispositivo. Intentando recuperar la sesión en <strong>${secs}</strong> segundos…`, 'error');
+      setBtn('ESPERANDO…', true);
+      await new Promise(resolve => {
+        const tick = setInterval(() => {
+          secs--;
+          if (secs <= 0) { clearInterval(tick); resolve(); }
+          else setMsg(`Este código se está usando en otro dispositivo. Intentando recuperar la sesión en <strong>${secs}</strong> segundos…`, 'error');
+        }, 1000);
+      });
+      setMsg('Recuperando sesión…', 'info');
+      return attemptLogin(code, true, 1);
+    }
+    setMsg('No se pudo recuperar la sesión. Pide a tu proveedor un código nuevo.', 'error');
+    setBtn('ENTRAR', false);
+    return;
+  }
+
+  if (r.status === 403) {
+    if (data.error === 'expired') setMsg('Este código ya expiró. Pide a tu proveedor que lo renueve.', 'error');
+    else if (data.error === 'disabled') setMsg('Este código está deshabilitado. Contacta a tu proveedor.', 'error');
+    else setMsg(data.error || 'Acceso denegado.', 'error');
+    setBtn('ENTRAR', false);
+    return;
+  }
+
+  setMsg(data.error || 'No se pudo iniciar sesión. Inténtalo de nuevo.', 'error');
+  setBtn('ENTRAR', false);
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  setMsg('', 'info');
+  const code = input.value.trim();
+  if (!code) return;
+  setBtn('VERIFICANDO…', true);
+  try {
+    await attemptLogin(code, false, 0);
+  } catch (err) {
+    setMsg('Error de conexión. Verifica tu internet e inténtalo otra vez.', 'error');
+    setBtn('ENTRAR', false);
+  }
+});
+
+input.focus();
+</script>
+</body>
+</html>

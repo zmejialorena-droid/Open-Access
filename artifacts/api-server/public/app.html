@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>SUPERTV</title>
+<link rel="icon" href="/assets/logo.png" />
+<link rel="stylesheet" href="/css/styles.css" />
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+</head>
+<body>
+<div class="app-wrap">
+  <header class="app-header">
+    <div class="brand">
+      <img src="/assets/logo.png" alt="SUPERTV" />
+      <h1>SUPERTV</h1>
+    </div>
+    <div class="info">
+      <span>Tiempo restante: <strong id="time-left">--</strong></span>
+      <button id="logout" class="btn btn-ghost btn-logout">Salir</button>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <div class="search-bar">
+      <span class="icon">🔍</span>
+      <input id="global-search" type="search" placeholder="Buscar canales y películas..." autocomplete="off" />
+      <button class="clear" id="search-clear" style="display:none">✕</button>
+    </div>
+    <div class="mode-tabs" id="mode-tabs">
+      <button class="mode-tab active" data-mode="channels">📺 Canales</button>
+      <button class="mode-tab" data-mode="movies">🎬 Películas</button>
+    </div>
+    <div id="filter-chips" class="filter-chips" style="display:none"></div>
+    <div id="content">
+      <div class="loading"><div class="spinner"></div></div>
+    </div>
+  </main>
+</div>
+
+<div class="tv-help">
+  <span><kbd>↑↓←→</kbd> Navegar</span>
+  <span><kbd>Enter</kbd> Seleccionar</span>
+  <span><kbd>Esc</kbd> Atrás</span>
+</div>
+
+<div id="player-wrap" class="player-wrap" style="display:none">
+  <video id="player" controls playsinline autoplay></video>
+  <div class="player-overlay">
+    <div class="info" id="player-info"></div>
+    <div class="actions">
+      <button class="btn btn-ghost" id="player-close">✕ Cerrar</button>
+    </div>
+  </div>
+  <div class="player-status" id="player-status"></div>
+</div>
+
+<script>
+let mode = 'channels';        // 'channels' | 'movies'
+let view = 'channels';        // 'channels' | 'categories' | 'movies-list' | 'search'
+let currentCategory = null;
+let allChannels = [];         // raw channels list from server
+let visibleChannels = [];     // after category filter
+let activeChCategory = '';    // '' = all
+let categories = [];
+let movies = [];
+let searchResults = null;
+let searchItems = [];
+let focusIdx = 0;
+let tabFocus = false;
+let chipFocus = false;        // focus is on category chips row
+let chipIdx = 0;              // which chip is focused
+let exitFocus = false;        // focus is on Salir button
+let me = null;
+let player = null;
+let hls = null;
+let searchTimer = null;
+
+const $ = (id) => document.getElementById(id);
+const content = $('content');
+
+function escapeHTML(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function escapeAttr(s) { return escapeHTML(s); }
+
+function toast(text, type = '') {
+  const t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+
+function fmtMs(ms) {
+  if (ms <= 0) return 'Expirado';
+  const s = Math.floor(ms / 1000);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m ${sec}s`;
+  if (m > 0) return `${m}m ${sec}s`;
+  return `${sec}s`;
+}
+
+async function loadMe() {
+  const r = await fetch('/api/me');
+  if (!r.ok) { window.location.href = '/'; return; }
+  me = await r.json();
+  updateTimeLeft();
+  setInterval(updateTimeLeft, 1000);
+}
+function updateTimeLeft() {
+  if (!me) return;
+  const ms = new Date(me.expires_at).getTime() - Date.now();
+  $('time-left').textContent = fmtMs(ms);
+  if (ms <= 0) {
+    toast('Tu suscripción ha expirado', 'error');
+    setTimeout(() => { window.location.href = '/'; }, 2000);
+  }
+}
+
+// ---------- SEARCH ----------
+const searchInput = $('global-search');
+const searchClear = $('search-clear');
+
+searchInput.addEventListener('input', () => {
+  const q = searchInput.value.trim();
+  searchClear.style.display = q ? '' : 'none';
+  clearTimeout(searchTimer);
+  if (!q) { exitSearch(); return; }
+  if (q.length < 2) return;
+  searchTimer = setTimeout(() => doSearch(q), 250);
+});
+searchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'Enter') {
+    e.preventDefault();
+    if (searchItems.length) { searchInput.blur(); setFocus(0); }
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    if (searchInput.value) { searchInput.value = ''; searchClear.style.display = 'none'; exitSearch(); }
+    searchInput.blur();
+  }
+});
+searchClear.addEventListener('click', () => {
+  searchInput.value = ''; searchClear.style.display = 'none'; exitSearch(); searchInput.focus();
+});
+
+async function doSearch(q) {
+  view = 'search'; focusIdx = 0; tabFocus = false;
+  $('filter-chips').style.display = 'none';
+  const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+  if (!r.ok) return;
+  searchResults = await r.json();
+  renderSearch(q);
+}
+
+function exitSearch() {
+  searchResults = null; searchItems = [];
+  if (mode === 'channels') showChannels();
+  else loadCategories();
+}
+
+function renderSearch(q) {
+  const r = searchResults || { channels: {}, movies: {}, total: 0 };
+  if (!r.total) {
+    content.innerHTML = `<div class="empty-state">No se encontraron resultados para "${escapeHTML(q)}"</div>`;
+    searchItems = [];
+    return;
+  }
+  searchItems = [];
+  let html = `<div class="section-title">${r.total} resultado(s) para "${escapeHTML(q)}"</div>`;
+
+  // Channels — flatten everything into one section
+  const chans = [];
+  for (const k of Object.keys(r.channels)) chans.push(...r.channels[k]);
+  if (chans.length) {
+    html += `<div class="search-section"><h3>Canales</h3><div class="channels-grid">`;
+    for (const c of chans) {
+      const idx = searchItems.length;
+      searchItems.push({ kind: 'channel', item: c });
+      const initials = (c.name || '?').substring(0, 2).toUpperCase();
+      html += `<div class="channel-card${idx===focusIdx?' focus':''}" tabindex="0" data-idx="${idx}">
+        <div class="logo">${c.logo ? `<img src="${escapeAttr(c.logo)}" onerror="this.parentNode.innerHTML='<div class=&quot;logo-fallback&quot;>${initials}</div>'" />` : `<div class="logo-fallback">${initials}</div>`}</div>
+        <div class="name">${escapeHTML(c.name)}</div>
+      </div>`;
+    }
+    html += `</div></div>`;
+  }
+
+  for (const catName of Object.keys(r.movies).sort()) {
+    const list = r.movies[catName];
+    html += `<div class="search-section"><h3>${escapeHTML(catName)} <span class="kind mv">PELÍCULA</span></h3><div class="movies-grid">`;
+    for (const m of list) {
+      const idx = searchItems.length;
+      searchItems.push({ kind: 'movie', item: m });
+      html += `<div class="movie-card${idx===focusIdx?' focus':''}" tabindex="0" data-idx="${idx}">
+        <div class="poster">${m.poster ? `<img src="${escapeAttr(m.poster)}" onerror="this.parentNode.innerHTML='<div class=&quot;poster-fallback&quot;>🎬</div>'" />` : `<div class="poster-fallback">🎬</div>`}</div>
+        <div class="info">
+          <div class="title">${escapeHTML(m.title)}</div>
+          <div class="meta">${m.year ? m.year : ''}</div>
+        </div>
+      </div>`;
+    }
+    html += `</div></div>`;
+  }
+
+  content.innerHTML = html;
+  document.querySelectorAll('#content [data-idx]').forEach(el => {
+    el.addEventListener('click', () => {
+      const i = Number(el.dataset.idx);
+      focusIdx = i;
+      const it = searchItems[i];
+      if (!it) return;
+      if (it.kind === 'channel') playItem({ name: it.item.name, url: it.item.url }, 'channel');
+      else playItem({ title: it.item.title, url: it.item.url }, 'movie');
+    });
+    el.addEventListener('mouseenter', () => setFocus(Number(el.dataset.idx)));
+  });
+  scrollFocusIntoView();
+}
+
+// ---------- MODE TABS ----------
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('.mode-tab').forEach(t => t.classList.toggle('active', t.dataset.mode === m));
+  tabFocus = false;
+  focusIdx = 0;
+  if (m === 'channels') showChannels();
+  else loadCategories();
+}
+document.querySelectorAll('.mode-tab').forEach(t => {
+  t.addEventListener('click', () => setMode(t.dataset.mode));
+});
+
+// ---------- CHANNELS (flat list, no folders) ----------
+async function showChannels() {
+  view = 'channels'; focusIdx = 0;
+  content.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  const r = await fetch('/api/channels');
+  if (!r.ok) { window.location.href = '/'; return; }
+  const data = await r.json();
+  allChannels = data.channels || [];
+  renderCategoryChips();
+  applyChannelFilter();
+}
+
+function renderCategoryChips() {
+  const chips = $('filter-chips');
+  if (!allChannels.length) { chips.style.display = 'none'; return; }
+  const cats = new Set();
+  for (const c of allChannels) {
+    if (c.category && c.category.trim()) cats.add(c.category.trim());
+  }
+  const list = [...cats].sort((a, b) => a.localeCompare(b, 'es'));
+  if (!list.length) { chips.style.display = 'none'; return; }
+  chips.style.display = '';
+  chips.innerHTML = `<button class="chip${activeChCategory===''?' active':''}" data-cat="">Todos</button>`
+    + list.map(c => `<button class="chip${activeChCategory===c?' active':''}" data-cat="${escapeAttr(c)}">${escapeHTML(c)}</button>`).join('');
+  chips.querySelectorAll('.chip').forEach(b => {
+    b.addEventListener('click', () => {
+      activeChCategory = b.dataset.cat;
+      chips.querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x.dataset.cat === activeChCategory));
+      focusIdx = 0;
+      applyChannelFilter();
+    });
+  });
+}
+
+function applyChannelFilter() {
+  visibleChannels = activeChCategory
+    ? allChannels.filter(c => (c.category || '').trim() === activeChCategory)
+    : allChannels.slice();
+  renderChannels();
+}
+
+function renderChannels() {
+  if (!visibleChannels.length) {
+    content.innerHTML = `<div class="empty-state">No hay canales disponibles. Pide al administrador que cargue contenido.</div>`;
+    return;
+  }
+  let html = `<div class="section-title">${visibleChannels.length} canal(es)</div>`;
+  html += `<div class="channels-grid" id="grid">`;
+  visibleChannels.forEach((c, i) => {
+    const initials = (c.name || '?').substring(0, 2).toUpperCase();
+    html += `<div class="channel-card${i===focusIdx?' focus':''}" tabindex="0" data-idx="${i}">
+      <div class="logo">${c.logo ? `<img src="${escapeAttr(c.logo)}" onerror="this.parentNode.innerHTML='<div class=&quot;logo-fallback&quot;>${initials}</div>'" />` : `<div class="logo-fallback">${initials}</div>`}</div>
+      <div class="name">${escapeHTML(c.name)}</div>
+    </div>`;
+  });
+  html += `</div>`;
+  content.innerHTML = html;
+  document.querySelectorAll('.channel-card').forEach(el => {
+    el.addEventListener('click', () => { focusIdx = Number(el.dataset.idx); playItem(visibleChannels[focusIdx], 'channel'); });
+    el.addEventListener('mouseenter', () => setFocus(Number(el.dataset.idx)));
+  });
+  scrollFocusIntoView();
+}
+
+// ---------- MOVIES ----------
+async function loadCategories() {
+  view = 'categories'; currentCategory = null; focusIdx = 0;
+  $('filter-chips').style.display = 'none';
+  content.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  const r = await fetch('/api/movie-categories');
+  if (!r.ok) { window.location.href = '/'; return; }
+  const data = await r.json();
+  categories = data.categories || [];
+  renderCategories();
+}
+
+function renderCategories() {
+  if (!categories.length) {
+    content.innerHTML = `<div class="empty-state">No hay películas disponibles. Pide al administrador que cargue contenido.</div>`;
+    return;
+  }
+  if (categories.length === 1 && categories[0].name === 'Sin categoría') {
+    openCategory({ name: '__none__', label: 'Películas' });
+    return;
+  }
+  let html = `<div class="section-title">Categorías</div><div class="folders-grid" id="grid">`;
+  categories.forEach((c, i) => {
+    html += `<div class="folder-card${i===focusIdx?' focus':''}" tabindex="0" data-idx="${i}">
+      <div class="icon">🎬</div>
+      <div class="name">${escapeHTML(c.name)}</div>
+      <div class="count">${c.movie_count} película(s)</div>
+    </div>`;
+  });
+  html += `</div>`;
+  content.innerHTML = html;
+  document.querySelectorAll('.folder-card').forEach(el => {
+    el.addEventListener('click', () => { focusIdx = Number(el.dataset.idx); openCategory(categories[focusIdx]); });
+    el.addEventListener('mouseenter', () => setFocus(Number(el.dataset.idx)));
+  });
+  scrollFocusIntoView();
+}
+
+async function openCategory(cat) {
+  currentCategory = cat; view = 'movies-list'; focusIdx = 0;
+  content.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  const r = await fetch('/api/movies?category=' + encodeURIComponent(cat.name));
+  if (!r.ok) return;
+  const data = await r.json();
+  movies = data.movies || [];
+  renderMovies();
+}
+
+function renderMovies() {
+  const onlyOneCat = categories.length === 1 && categories[0].name === 'Sin categoría';
+  let html = onlyOneCat ? '' : `<button class="back-btn" id="back-btn">← Volver a categorías</button>`;
+  const title = currentCategory.label || currentCategory.name;
+  html += `<div class="section-title">${escapeHTML(title)} — ${movies.length} película(s)</div>`;
+  if (!movies.length) {
+    html += `<div class="empty-state">No hay películas en esta categoría.</div>`;
+    content.innerHTML = html;
+    if (!onlyOneCat) $('back-btn').addEventListener('click', loadCategories);
+    return;
+  }
+  html += `<div class="movies-grid" id="grid">`;
+  const offset = onlyOneCat ? 0 : 1;
+  movies.forEach((m, i) => {
+    const idx = i + offset;
+    html += `<div class="movie-card${idx===focusIdx?' focus':''}" tabindex="0" data-idx="${idx}" data-midx="${i}">
+      <div class="poster">${m.poster ? `<img src="${escapeAttr(m.poster)}" onerror="this.parentNode.innerHTML='<div class=&quot;poster-fallback&quot;>🎬</div>'" />` : `<div class="poster-fallback">🎬</div>`}</div>
+      <div class="info">
+        <div class="title">${escapeHTML(m.title)}</div>
+        <div class="meta">${m.year ? m.year + ' · ' : ''}${escapeHTML(m.category || '')}</div>
+      </div>
+    </div>`;
+  });
+  html += `</div>`;
+  content.innerHTML = html;
+  if (!onlyOneCat) {
+    const back = $('back-btn');
+    back.classList.toggle('focus', focusIdx === 0);
+    back.addEventListener('click', loadCategories);
+  }
+  document.querySelectorAll('.movie-card').forEach(el => {
+    el.addEventListener('click', () => { focusIdx = Number(el.dataset.idx); playItem(movies[Number(el.dataset.midx)], 'movie'); });
+    el.addEventListener('mouseenter', () => setFocus(Number(el.dataset.idx)));
+  });
+  scrollFocusIntoView();
+}
+
+// ---------- NAVIGATION ----------
+function setFocus(i) {
+  chipFocus = false;
+  exitFocus = false;
+  tabFocus = false;
+  document.querySelectorAll('.focus').forEach(el => el.classList.remove('focus'));
+  focusIdx = i;
+  const hasBack = (view === 'movies-list' && !(categories.length === 1 && categories[0].name === 'Sin categoría'));
+  if (hasBack && i === 0) {
+    $('back-btn')?.classList.add('focus');
+  } else {
+    const sel = document.querySelector(`#content [data-idx="${i}"]`);
+    if (sel) sel.classList.add('focus');
+  }
+  scrollFocusIntoView();
+}
+
+function setTabFocus(active) {
+  tabFocus = active;
+  chipFocus = false;
+  exitFocus = false;
+  document.querySelectorAll('.mode-tab').forEach(t => t.classList.remove('focus'));
+  if (active) {
+    const cur = document.querySelector(`.mode-tab[data-mode="${mode}"]`);
+    cur?.classList.add('focus');
+  }
+}
+
+function setChipFocus(active, idx) {
+  chipFocus = active;
+  tabFocus = false;
+  exitFocus = false;
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('focus'));
+  if (active) {
+    const chips = [...document.querySelectorAll('.chip')];
+    chipIdx = Math.max(0, Math.min(idx ?? chipIdx, chips.length - 1));
+    chips[chipIdx]?.classList.add('focus');
+    chips[chipIdx]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function setExitFocus(active) {
+  exitFocus = active;
+  tabFocus = false;
+  chipFocus = false;
+  const btn = $('logout');
+  if (active) btn?.classList.add('focus');
+  else btn?.classList.remove('focus');
+}
+
+function getChips() {
+  return [...document.querySelectorAll('.chip')];
+}
+
+function scrollFocusIntoView() {
+  const el = document.querySelector('.focus');
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function getGridItems() {
+  const cards = [...document.querySelectorAll('#content [data-idx]')];
+  const back = $('back-btn');
+  if (back) return [back, ...cards.filter(c => c !== back)];
+  return cards;
+}
+
+function calcCols() {
+  if (view === 'search') {
+    const cur = document.querySelector(`#content [data-idx="${focusIdx}"]`);
+    const grid = cur?.parentElement;
+    if (grid) {
+      const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+      return Math.max(1, cols);
+    }
+    return 1;
+  }
+  const grid = $('grid');
+  if (!grid) return 1;
+  const style = getComputedStyle(grid);
+  const cols = style.gridTemplateColumns.split(' ').length;
+  return Math.max(1, cols);
+}
+
+function nav(dir) {
+  if ($('player-wrap').style.display !== 'none') return;
+
+  // ---- Exit button zone ----
+  if (exitFocus) {
+    if (dir === 'down') { setExitFocus(false); setTabFocus(true); }
+    return;
+  }
+
+  // ---- Mode tabs zone ----
+  if (tabFocus) {
+    if (dir === 'left' || dir === 'right') {
+      const newMode = mode === 'channels' ? 'movies' : 'channels';
+      setMode(newMode);
+      setTabFocus(true);
+    } else if (dir === 'up') {
+      setExitFocus(true);
+    } else if (dir === 'down') {
+      const chips = getChips();
+      if (chips.length && $('filter-chips').style.display !== 'none') {
+        const activeChipIdx = chips.findIndex(c => c.classList.contains('active'));
+        setChipFocus(true, activeChipIdx >= 0 ? activeChipIdx : 0);
+      } else {
+        setTabFocus(false);
+        setFocus(0);
+      }
+    }
+    return;
+  }
+
+  // ---- Chips zone ----
+  if (chipFocus) {
+    const chips = getChips();
+    if (!chips.length) { setTabFocus(true); return; }
+    if (dir === 'left') {
+      setChipFocus(true, chipIdx > 0 ? chipIdx - 1 : 0);
+    } else if (dir === 'right') {
+      setChipFocus(true, chipIdx < chips.length - 1 ? chipIdx + 1 : chips.length - 1);
+    } else if (dir === 'up') {
+      setChipFocus(false);
+      setTabFocus(true);
+    } else if (dir === 'down') {
+      setChipFocus(false);
+      setFocus(0);
+    }
+    return;
+  }
+
+  // ---- Content grid zone ----
+  const items = getGridItems();
+  if (!items.length) return;
+  const hasBack = !!$('back-btn');
+  const cols = calcCols();
+  if (hasBack && focusIdx === 0) {
+    if (dir === 'down' || dir === 'right') { setFocus(1); return; }
+    if (dir === 'up') {
+      const chips = getChips();
+      if (chips.length && $('filter-chips').style.display !== 'none') setChipFocus(true);
+      else setTabFocus(true);
+      return;
+    }
+    return;
+  }
+  const offset = hasBack ? 1 : 0;
+  const localIdx = focusIdx - offset;
+  if (dir === 'left') {
+    if (localIdx > 0) setFocus(focusIdx - 1);
+    else if (hasBack) setFocus(0);
+  } else if (dir === 'right') {
+    if (focusIdx + 1 < items.length) setFocus(focusIdx + 1);
+  } else if (dir === 'up') {
+    if (localIdx - cols >= 0) setFocus(focusIdx - cols);
+    else if (hasBack) setFocus(0);
+    else {
+      const chips = getChips();
+      if (chips.length && $('filter-chips').style.display !== 'none') setChipFocus(true);
+      else setTabFocus(true);
+    }
+  } else if (dir === 'down') {
+    if (focusIdx + cols < items.length) setFocus(focusIdx + cols);
+  }
+}
+
+function activate() {
+  if ($('player-wrap').style.display !== 'none') return;
+  if (exitFocus) { $('logout').click(); return; }
+  if (chipFocus) {
+    const chips = getChips();
+    chips[chipIdx]?.click();
+    return;
+  }
+  if (tabFocus) { setTabFocus(false); setFocus(0); return; }
+  if (view === 'search') {
+    const it = searchItems[focusIdx];
+    if (!it) return;
+    if (it.kind === 'channel') playItem({ name: it.item.name, url: it.item.url }, 'channel');
+    else playItem({ title: it.item.title, url: it.item.url }, 'movie');
+    return;
+  }
+  if (view === 'channels') {
+    if (visibleChannels[focusIdx]) playItem(visibleChannels[focusIdx], 'channel');
+  } else if (view === 'categories') {
+    if (categories[focusIdx]) openCategory(categories[focusIdx]);
+  } else if (view === 'movies-list') {
+    const onlyOneCat = categories.length === 1 && categories[0].name === 'Sin categoría';
+    const offset = onlyOneCat ? 0 : 1;
+    if (!onlyOneCat && focusIdx === 0) loadCategories();
+    else if (movies[focusIdx - offset]) playItem(movies[focusIdx - offset], 'movie');
+  }
+}
+
+function back() {
+  if ($('player-wrap').style.display !== 'none') { closePlayer(); return; }
+  if (exitFocus) { setExitFocus(false); setTabFocus(true); return; }
+  if (chipFocus) { setChipFocus(false); setTabFocus(true); return; }
+  if (view === 'search') {
+    searchInput.value = ''; searchClear.style.display = 'none'; exitSearch();
+    return;
+  }
+  if (view === 'movies-list') {
+    const onlyOneCat = categories.length === 1 && categories[0].name === 'Sin categoría';
+    if (onlyOneCat) setTabFocus(true);
+    else loadCategories();
+  } else {
+    setTabFocus(true);
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (document.activeElement === searchInput) return;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','Backspace'].includes(e.key)) {
+    e.preventDefault();
+  }
+  if (e.key === 'ArrowUp') nav('up');
+  else if (e.key === 'ArrowDown') nav('down');
+  else if (e.key === 'ArrowLeft') nav('left');
+  else if (e.key === 'ArrowRight') nav('right');
+  else if (e.key === 'Enter') activate();
+  else if (e.key === 'Escape' || e.key === 'Backspace') back();
+  else if (e.key === '/' && $('player-wrap').style.display === 'none') {
+    e.preventDefault(); searchInput.focus(); searchInput.select();
+  }
+});
+
+// ---------- PLAYER ----------
+function playItem(item, kind) {
+  const wrap = $('player-wrap');
+  const status = $('player-status');
+  const info = $('player-info');
+  player = $('player');
+  info.textContent = kind === 'movie' ? item.title : item.name;
+  wrap.style.display = 'flex';
+  wrap.classList.add('show-overlay');
+  status.classList.add('show'); status.textContent = 'Cargando...';
+
+  if (hls) { hls.destroy(); hls = null; }
+  const url = item.url;
+  const isHls = url.toLowerCase().includes('.m3u8');
+
+  if (isHls) {
+    if (window.Hls && Hls.isSupported()) {
+      hls = new Hls({ maxBufferLength: 30 });
+      hls.loadSource(url);
+      hls.attachMedia(player);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { status.classList.remove('show'); player.play().catch(()=>{}); });
+      hls.on(Hls.Events.ERROR, (event, data) => {
+        if (data.fatal) {
+          status.textContent = 'Error: ' + (data.details || 'no se pudo reproducir'); status.classList.add('show');
+        }
+      });
+    } else if (player.canPlayType('application/vnd.apple.mpegurl')) {
+      player.src = url; player.play().catch(()=>{}); status.classList.remove('show');
+    } else {
+      status.textContent = 'Tu navegador no soporta HLS'; return;
+    }
+  } else {
+    player.src = url; player.play().catch(()=>{ status.textContent = 'No se pudo reproducir'; });
+    player.addEventListener('canplay', () => status.classList.remove('show'), { once: true });
+  }
+
+  let hideOverlay;
+  const showOverlay = () => {
+    wrap.classList.add('show-overlay');
+    clearTimeout(hideOverlay);
+    hideOverlay = setTimeout(() => wrap.classList.remove('show-overlay'), 3000);
+  };
+  showOverlay();
+  wrap.onmousemove = showOverlay;
+}
+
+function closePlayer() {
+  const wrap = $('player-wrap');
+  wrap.style.display = 'none';
+  if (hls) { hls.destroy(); hls = null; }
+  if (player) { player.pause(); player.src = ''; }
+}
+$('player-close').addEventListener('click', closePlayer);
+
+$('logout').addEventListener('click', async () => {
+  await fetch('/api/logout', { method: 'POST' });
+  window.location.href = '/';
+});
+
+(async function init() {
+  await loadMe();
+  showChannels();
+})();
+</script>
+</body>
+</html>
